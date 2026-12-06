@@ -1,117 +1,427 @@
-// Deep Space Scavenger: every tunable number and every place worth visiting.
-// One file, one job: the constants the rest of the game reads, nothing else.
+// Deep Space Scavenger v2 — Core Configuration, Economy, Upgrades & Sector Chart
+// All values are tuned for responsive space-flight feel, meaningful upgrade decisions,
+// and a tense 8-minute multi-stage deep-space expedition.
 
-export const WORLD_WIDTH = 6000;
-export const WORLD_HEIGHT = 4200;
-export const WORLD_SEED = 20261204;
+export const WORLD_CONFIG = Object.freeze({
+  width: 4400,
+  height: 3200,
+  halfWidth: 2200,
+  halfHeight: 1600,
+  missionDurationSec: 480, // 8 minutes
+  deepSpaceRadius: 1120,   // Outer zone locked until Stage 1 complete
+  dockRadius: 158,
+  harvestRangeMargin: 108,
+  tractorDamping: 5.2,
+  baseDrag: 0.985,
+  angularSpeed: 3.45,
+  baseHarvestRate: 13.5,   // units/sec before upgrades & relic overclock
+  relicOverclockMult: 1.4, // +40% harvest speed after analyzing Ancient Relic
+  scanCooldownBase: 3.4,
+  scanWaveDuration: 1.25,
+  hullBase: 100,
+  collisionCooldown: 0.75,
+});
 
-export const CANVAS_WIDTH = 1280;
-export const CANVAS_HEIGHT = 800;
+export const RESOURCES = Object.freeze({
+  iron: {
+    id: 'iron',
+    name: '铁矿',
+    en: 'IRON',
+    value: 1,
+    color: '#f5b971',
+    glow: 'rgba(245, 185, 113, 0.55)',
+    dark: '#7c4a1c',
+  },
+  crystal: {
+    id: 'crystal',
+    name: '晶矿',
+    en: 'CRYSTAL',
+    value: 2,
+    color: '#38e8ff',
+    glow: 'rgba(56, 232, 255, 0.55)',
+    dark: '#0e6073',
+  },
+  rare: {
+    id: 'rare',
+    name: '稀有矿',
+    en: 'AETHER',
+    value: 4,
+    color: '#e879f9',
+    glow: 'rgba(232, 121, 249, 0.6)',
+    dark: '#6b21a8',
+  },
+});
 
-/** The ship. */
-export const SHIP = {
-  thrustAccel: 320,
-  maxSpeed: 380,
-  drag: 0.32,
-  radius: 16,
-  fuelMax: 100,
-  fuelBurnThrust: 1.6,
-  fuelBurnHarvest: 0.4,
-  cargoMax: 150,
-};
+export const RESOURCE_KEYS = Object.freeze(['iron', 'crystal', 'rare']);
 
-/** The mission: deposit this much before the clock runs out. */
-export const MISSION = {
-  goalDeposit: 400,
-  timeLimitSeconds: 360,
-  harvestRate: 14,
-  dockRadius: 110,
-  dockSpeed: 70,
-  refuelRate: 26,
-  scanCooldownSeconds: 8,
-  scanRange: 1400,
-};
+export function computeBundleValue(bundle) {
+  return (
+    Math.floor(bundle.iron || 0) * RESOURCES.iron.value +
+    Math.floor(bundle.crystal || 0) * RESOURCES.crystal.value +
+    Math.floor(bundle.rare || 0) * RESOURCES.rare.value
+  );
+}
 
-/** Home base: where the ship starts, refuels and unloads. */
-export const HOME_BASE = {
-  id: 'base',
-  name: '启航站',
-  nameEn: 'ORBITAL-1',
-  x: 420,
-  y: 2100,
-  radius: 58,
-  color: '#4db2ff',
-  colorDark: '#1d5f9e',
-  colorLight: '#bfe6ff',
-};
+export function computeBundleUnits(bundle) {
+  return (
+    Math.floor(bundle.iron || 0) +
+    Math.floor(bundle.crystal || 0) +
+    Math.floor(bundle.rare || 0)
+  );
+}
 
-/**
- * The planets, near to far: the further out, the richer the haul.
- * remaining is what is left to mine; total is what it started with.
- */
-export const PLANETS = [
+// 4-Upgrade Station Tech Tree (purchased with Salvage Credits when docked)
+export const UPGRADE_DEFS = Object.freeze([
   {
-    id: 'chitie', name: '赤铁星', nameEn: 'RUSTFALL', x: 1150, y: 1650, radius: 64,
-    color: '#c65a3c', colorDark: '#7e2f1a', colorLight: '#f0a37e',
-    resource: '铁矿', resourceEn: 'IRON ORE', total: 60, ring: false,
-    blurb: '锈红色的荒漠之下埋着裸露的铁矿脉。',
+    id: 'cargo',
+    key: '1',
+    name: '货舱扩容',
+    en: 'CARGO HOLD',
+    desc: '提升矿石货舱上限并扩容外挂矿仓',
+    accent: '#f5b971',
+    costs: [65, 130, 215],
+    levels: [120, 175, 240, 320],
+    unitLabel: '单位',
   },
   {
-    id: 'cuiyu', name: '翠玉星', nameEn: 'JADEBLOOM', x: 1900, y: 2600, radius: 72,
-    color: '#3fae6a', colorDark: '#1f6b3c', colorLight: '#9fe8b8',
-    resource: '晶矿', resourceEn: 'JADE CRYSTAL', total: 80, ring: false,
-    blurb: '整片大陆像一块打磨过的翡翠，晶体在裂谷里发光。',
+    id: 'fuel',
+    key: '2',
+    name: '燃料箱强化',
+    en: 'FUEL CORE',
+    desc: '扩大反应堆储量并降低航行能耗',
+    accent: '#34d399',
+    costs: [55, 115, 190],
+    levels: [100, 145, 200, 260],
+    burnMult: [1.0, 0.88, 0.78, 0.68],
+    unitLabel: '容量',
   },
   {
-    id: 'ronghuo', name: '熔火星', nameEn: 'EMBERFORGE', x: 2650, y: 1400, radius: 80,
-    color: '#e07b2a', colorDark: '#8a3d08', colorLight: '#ffc27a',
-    resource: '热核', resourceEn: 'EMBER CORE', total: 100, ring: false,
-    blurb: '岩浆河在表面缓缓流动，热核能源唾手可得——也烫手。',
+    id: 'engine',
+    key: '3',
+    name: '离子推进器',
+    en: 'ION DRIVE',
+    desc: '增强推力极速与牵引光束采集效率',
+    accent: '#38e8ff',
+    costs: [70, 140, 225],
+    levels: [270, 325, 385, 445], // max speed px/s
+    thrust: [340, 415, 495, 580],
+    harvestMult: [1.0, 1.18, 1.38, 1.6],
+    unitLabel: '推力',
   },
   {
-    id: 'shuangyuan', name: '霜原星', nameEn: 'FROSTFELL', x: 3400, y: 2800, radius: 68,
-    color: '#7fc4e8', colorDark: '#3d7ea6', colorLight: '#d8f1ff',
-    resource: '冰晶', resourceEn: 'FROST CRYSTAL', total: 90, ring: true,
-    blurb: '冰环环绕的白色世界，冰晶里封着古老的空气。',
+    id: 'scanner',
+    key: '4',
+    name: '深空相控雷达',
+    en: 'DEEP SCANNER',
+    desc: '扩大探测波半径，更早捕获遗迹与求救',
+    accent: '#e879f9',
+    costs: [50, 105, 175],
+    levels: [560, 860, 1220, 1650],
+    cooldownMult: [1.0, 0.86, 0.74, 0.62],
+    unitLabel: '米',
   },
-  {
-    id: 'yiji', name: '遗迹星', nameEn: 'RELIC RUIN', x: 4300, y: 1700, radius: 76,
-    color: '#9a6fd0', colorDark: '#5a3585', colorLight: '#d3b8f2',
-    resource: '遗物', resourceEn: 'ANCIENT RELIC', total: 120, ring: false,
-    blurb: '失落文明的环形遗迹，石碑上刻着无人能读的星图。',
-  },
-  {
-    id: 'yuanwang', name: '远望星', nameEn: 'FARWATCH', x: 5400, y: 2500, radius: 88,
-    color: '#e8b93a', colorDark: '#8a6a10', colorLight: '#ffe89a',
-    resource: '稀有矿', resourceEn: 'STAR GOLD', total: 180, ring: true,
-    blurb: '星图边缘的金色巨行星，最富的一矿，也是最远的一程。',
-  },
-];
+]);
 
-/** Small sites: one-off bonuses that reward poking around. */
-export const SITES = [
+// Multi-stage expedition objectives — each milestone unlocks real new mechanics or areas
+export const MISSION_STAGES = Object.freeze([
   {
-    id: 'derelict', name: '废弃货船', nameEn: 'DERELICT HAULER', x: 3000, y: 3300, radius: 26,
-    color: '#b8c0c8', colorDark: '#5c666e', colorLight: '#eef3f6',
-    resource: '残骸物资', resourceEn: 'SALVAGE', bonus: 40,
-    blurb: '一艘漂流百年的货船，货舱里还剩半船完好的补给。',
+    id: 1,
+    code: 'STAGE 1/3',
+    title: '解锁深空航道',
+    en: 'UNLOCK DEEP SPACE',
+    summary: '上交价值 ≥ 150（含 ≥ 15 晶矿）以关闭深空封锁屏障',
+    targetValue: 150,
+    minCrystal: 15,
   },
   {
-    id: 'anomaly', name: '异常信号', nameEn: 'ANOMALY', x: 4900, y: 900, radius: 30,
-    color: '#e86fd0', colorDark: '#8a2a78', colorLight: '#ffc2ef',
-    resource: '异星样本', resourceEn: 'XENO SAMPLE', bonus: 60,
-    blurb: '一段循环播放的未知信号，源头是一块发光的黑色方碑。',
+    id: 2,
+    code: 'STAGE 2/3',
+    title: '解析古代星门遗迹',
+    en: 'ANALYZE ANCIENT RELIC',
+    summary: '深入外环深空区，扫描并解析古代星门遗迹获取牵引增幅',
+    requiresRelic: true,
   },
-];
+  {
+    id: 3,
+    code: 'STAGE 3/3',
+    title: '集齐三矿满载决胜',
+    en: 'GRAND EXTRACTION',
+    summary: '累计上交 ≥ 600（铁≥30 · 晶≥25 · 稀≥15）返回启航站获胜',
+    targetValue: 600,
+    minIron: 30,
+    minCrystal: 25,
+    minRare: 15,
+  },
+]);
 
-/** Discovery log lines the game writes as the run unfolds. */
-export const LOG_LINES = {
-  launch: '启航：打捞船「拾荒者号」离开启航站。',
-  goal: '任务：上交 400 单位资源，赶在燃料与时间耗尽之前。',
-  scanHint: '按 空格 扫描：最近的可采集点会亮起。',
-  docked: '已停靠启航站：补给燃料，卸载货舱。',
-  full: '货舱已满：回启航站卸载，再出发。',
-  stranded: '燃料耗尽，船漂在深空里……任务失败。',
-  timeout: '任务时间到：打捞船返航，结算本次收获。',
-  win: '目标达成：400 单位资源全部上交，满载而归！',
-};
+export const STATION_DEF = Object.freeze({
+  id: 'station-dawn',
+  name: '启航星港',
+  en: 'DAWN RELAY',
+  x: -240,
+  y: 40,
+  radius: 64,
+  dockRadius: 158,
+  zone: 'core',
+  description: '星区中枢停靠港：免费卸货、补油、修复船体，按 U 打开升级舱',
+});
+
+// 7 Distinct Planets + 1 Ancient Relic — carefully spaced across Core, Mid, and Deep Space zones
+export const PLANET_DEFS = Object.freeze([
+  {
+    id: 'ferros-iv',
+    name: '锈铁星',
+    en: 'FERROS IV',
+    x: -740,
+    y: -380,
+    radius: 82,
+    zone: 'inner',
+    theme: 'rust',
+    seed: 1011,
+    hasRings: false,
+    hasMoon: true,
+    moonOrbit: 124,
+    moonRadius: 13,
+    moonSpeed: 0.42,
+    atmosphere: '#f59e0b',
+    palette: ['#8a3b20', '#c46232', '#e89d5b', '#4d1e12'],
+    deposits: { iron: 92, crystal: 14, rare: 0 },
+    discoveryText: '发现【锈铁星】富含表层赤铁矿脉，表面遍布远古陨石坑。',
+  },
+  {
+    id: 'cerulea-ring',
+    name: '苍蓝环星',
+    en: 'CERULEA RING',
+    x: 420,
+    y: -260,
+    radius: 108,
+    zone: 'inner',
+    theme: 'gas-ice',
+    seed: 2027,
+    hasRings: true,
+    ringTilt: -0.32,
+    ringInner: 1.36,
+    ringOuter: 2.18,
+    ringColors: ['rgba(165, 243, 252, 0.72)', 'rgba(56, 189, 248, 0.48)', 'rgba(224, 242, 254, 0.65)'],
+    hasMoon: false,
+    atmosphere: '#38e8ff',
+    palette: ['#0c4a6e', '#0284c7', '#67e8f9', '#e0f2fe'],
+    deposits: { iron: 28, crystal: 78, rare: 4 },
+    discoveryText: '发现【苍蓝环星】巨型冰晶光环蕴藏高纯度星际晶矿。',
+  },
+  {
+    id: 'veridia-spire',
+    name: '翡翠晶月',
+    en: 'VERIDIA SPIRE',
+    x: -540,
+    y: 590,
+    radius: 78,
+    zone: 'inner',
+    theme: 'crystal',
+    seed: 3049,
+    hasRings: false,
+    hasMoon: true,
+    moonOrbit: 118,
+    moonRadius: 11,
+    moonSpeed: -0.51,
+    atmosphere: '#2dd4bf',
+    palette: ['#0f4c5c', '#0f766e', '#2dd4bf', '#99f6e4'],
+    deposits: { iron: 46, crystal: 58, rare: 6 },
+    discoveryText: '发现【翡翠晶月】地壳裂谷散发生物荧光般的碧蓝晶簇。',
+  },
+  {
+    id: 'aurelia-band',
+    name: '琥珀尘环',
+    en: 'AURELIA BAND',
+    x: 540,
+    y: 520,
+    radius: 92,
+    zone: 'inner',
+    theme: 'desert',
+    seed: 4073,
+    hasRings: true,
+    ringTilt: 0.28,
+    ringInner: 1.32,
+    ringOuter: 1.98,
+    ringColors: ['rgba(253, 224, 71, 0.56)', 'rgba(245, 158, 11, 0.42)', 'rgba(254, 243, 199, 0.52)'],
+    hasMoon: false,
+    atmosphere: '#fbbf24',
+    palette: ['#78350f', '#b45309', '#f59e0b', '#fde68a'],
+    deposits: { iron: 54, crystal: 44, rare: 14 },
+    discoveryText: '发现【琥珀尘环】风暴沙带下方探测到混合晶矿与微量稀有矿。',
+  },
+  {
+    id: 'ignis-prime',
+    name: '熔岩巨星',
+    en: 'IGNIS PRIME',
+    x: 1360,
+    y: -580,
+    radius: 104,
+    zone: 'deep',
+    theme: 'volcanic',
+    seed: 5099,
+    hasRings: true,
+    ringTilt: 0.24,
+    ringInner: 1.34,
+    ringOuter: 1.92,
+    ringColors: ['rgba(251, 146, 60, 0.62)', 'rgba(239, 68, 68, 0.38)', 'rgba(253, 186, 116, 0.55)'],
+    hasMoon: false,
+    atmosphere: '#fb923c',
+    palette: ['#291315', '#7c2d12', '#f97316', '#fde047'],
+    deposits: { iron: 45, crystal: 16, rare: 58 },
+    discoveryText: '发现深空【熔岩巨星】炽热玄武岩裂缝中涌出高价值稀有秘银矿！',
+  },
+  {
+    id: 'amethysta',
+    name: '紫晶星渊',
+    en: 'AMETHYSTA',
+    x: 1480,
+    y: 440,
+    radius: 118,
+    zone: 'deep',
+    theme: 'exotic',
+    seed: 6131,
+    hasRings: true,
+    ringTilt: -0.26,
+    ringInner: 1.32,
+    ringOuter: 2.16,
+    ringColors: ['rgba(232, 121, 249, 0.72)', 'rgba(168, 85, 247, 0.5)', 'rgba(250, 232, 255, 0.68)'],
+    hasMoon: true,
+    moonOrbit: 176,
+    moonRadius: 15,
+    moonSpeed: 0.34,
+    atmosphere: '#e879f9',
+    palette: ['#3b0764', '#7e22ce', '#d946ef', '#fae8ff'],
+    deposits: { iron: 18, crystal: 60, rare: 72 },
+    discoveryText: '发现深空【紫晶星渊】双层紫罗兰星环，为全星区最富饶的稀有矿源！',
+  },
+  {
+    id: 'cryo-nine',
+    name: '极光冰核',
+    en: 'CRYO-IX',
+    x: -1440,
+    y: -260,
+    radius: 90,
+    zone: 'deep',
+    theme: 'frost',
+    seed: 7177,
+    hasRings: false,
+    hasMoon: true,
+    moonOrbit: 135,
+    moonRadius: 12,
+    moonSpeed: -0.45,
+    atmosphere: '#67e8f9',
+    palette: ['#1e3a5f', '#1d4ed8', '#60a5fa', '#e0f7ff'],
+    deposits: { iron: 22, crystal: 68, rare: 46 },
+    discoveryText: '发现深空【极光冰核】冰川断层封存着高密度晶矿与稀有秘银。',
+  },
+]);
+
+// Key Stage-2 Relic in Deep Space Zone
+export const RELIC_DEF = Object.freeze({
+  id: 'ancient-astral-relic',
+  name: '古代星门遗迹',
+  en: 'ASTRAL RELIC',
+  x: 1090,
+  y: -120,
+  radius: 56,
+  zone: 'deep',
+  analyzeTime: 2.2,
+  reward: { iron: 10, crystal: 18, rare: 26 },
+  bonusCredits: 60,
+  discoveryText: '解析【古代星门遗迹】成功！激活量子牵引增幅：采集速度永久 +40%！',
+});
+
+// Hidden Anomalies (discovered via Radar Scan or close fly-by)
+export const ANOMALY_DEFS = Object.freeze([
+  {
+    id: 'derelict-freighter',
+    kind: 'wreck',
+    name: '废弃货舰残骸',
+    en: 'DERELICT HULL',
+    x: -160,
+    y: -640,
+    radius: 34,
+    zone: 'inner',
+    reward: { iron: 32, crystal: 18, rare: 4 },
+    bonusCredits: 35,
+    discoveryText: '打捞【废弃货舰残骸】回收封装铁矿 32、晶矿 18 及 35 星币！',
+  },
+  {
+    id: 'rogue-crystal-spire',
+    kind: 'spire',
+    name: '漂浮星晶簇',
+    en: 'CRYSTAL SPIRE',
+    x: 840,
+    y: 120,
+    radius: 32,
+    zone: 'inner',
+    reward: { iron: 0, crystal: 36, rare: 12 },
+    bonusCredits: 40,
+    discoveryText: '捕获【漂浮星晶簇】获得高纯度晶矿 36 与稀有矿 12！',
+  },
+  {
+    id: 'ancient-probe',
+    kind: 'probe',
+    name: '远古观测浮标',
+    en: 'TELEMETRY BUOY',
+    x: -1160,
+    y: 520,
+    radius: 30,
+    zone: 'deep',
+    reward: { iron: 10, crystal: 22, rare: 24 },
+    bonusCredits: 55,
+    discoveryText: '破译【远古观测浮标】标出全部深空星体并补满燃料与稀有矿 24！',
+  },
+]);
+
+// Asteroid belt ring bands around Station/Sector
+export const ASTEROID_BELT_DEFS = Object.freeze([
+  {
+    id: 'inner-belt',
+    name: '内环碎石带',
+    centerX: -120,
+    centerY: 20,
+    radiusX: 830,
+    radiusY: 640,
+    spread: 68,
+    count: 26,
+    speed: 0.048,
+    minSize: 12,
+    maxSize: 24,
+    damage: 14,
+    seed: 8801,
+  },
+  {
+    id: 'outer-belt',
+    name: '深空陨星障',
+    centerX: 0,
+    centerY: 0,
+    radiusX: 1210,
+    radiusY: 960,
+    spread: 85,
+    count: 34,
+    speed: -0.036,
+    minSize: 15,
+    maxSize: 30,
+    damage: 20,
+    seed: 9907,
+  },
+]);
+
+// Dynamic Event Timings
+export const EVENT_CONFIG = Object.freeze({
+  solarWindFirstSec: 46,
+  solarWindIntervalMin: 58,
+  solarWindIntervalMax: 84,
+  solarWindWarningSec: 5.5,
+  solarWindDurationSec: 17,
+  solarWindPushAccel: 108,
+  solarWindThrustBonus: 1.35,
+  distressFirstSec: 28,
+  distressIntervalMin: 48,
+  distressIntervalMax: 74,
+  distressDurationSec: 48,
+  distressRescueRadius: 112,
+  distressReward: { iron: 12, crystal: 16, rare: 14, credits: 55, hullRepair: 25 },
+});

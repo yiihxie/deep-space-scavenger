@@ -1,139 +1,171 @@
-// Deep Space Scavenger: the entry point.
-// Boots the canvas, runs the fixed-step loop, wires input to the world and
-// sound to the events. ?scene=depart|orbit|harvest|return freezes one staged
-// frame for screenshots; without it, the game plays normally.
+// Main Entry Point: Canvas Lifecycle, Fixed-Step Loop, Input Dispatch,
+// ?scene=1..4 Deterministic Showcase Hook, and ?selftest=1 Headless Playthrough Hook.
 
-import { CANVAS_WIDTH, CANVAS_HEIGHT, WORLD_WIDTH, WORLD_HEIGHT, HOME_BASE } from './config.js';
+import { SpaceAudio } from './audio.js';
+import { InputController } from './input.js';
 import {
-  createWorld, startRun, resetWorld, stepWorld, nearestBody,
-  SCREEN_TITLE, SCREEN_PLAY,
-  EVENT_DISCOVER, EVENT_DOCK, EVENT_WIN, EVENT_OVER, EVENT_SCAN,
+  createWorld,
+  stepWorld,
+  triggerRadarScan,
+  setNavTargetAtWorldPos,
+  purchaseUpgrade,
 } from './world.js';
-import { createInput, attachInput, pollInput, clearPressed, wasPressed } from './input.js';
-import { drawGame } from './render.js';
-import { stageScene } from './scenes.js';
-import {
-  createAudio, unlockAudio, setThrustSound, toggleMute,
-  playHarvestTick, playDiscovery, playDock, playScan, playWin, playOver,
-} from './audio.js';
+import { SpaceRenderer } from './render.js';
+import { renderHud } from './hud.js';
+import { buildShowcaseScene } from './scenes.js';
+import { runFullSelftest } from './selftest.js';
 
-const canvas = document.getElementById('game');
-const statusLine = document.getElementById('status');
-canvas.width = CANVAS_WIDTH;
-canvas.height = CANVAS_HEIGHT;
+const canvas = document.getElementById('game-canvas');
 const ctx = canvas.getContext('2d');
-
 const params = new URLSearchParams(window.location.search);
-const sceneName = params.get('scene');
-const world = createWorld();
-const input = createInput();
-const audio = createAudio();
-attachInput(input, canvas);
+const sceneParam = params.get('scene');
+const selftestMode = params.get('selftest') === '1';
 
-let frozen = false;
-let paused = false;
-let lastTickAt = 0;
-let harvestTickAt = 0;
-
-if (sceneName) {
-  stageScene(sceneName, world);
-  frozen = true;
-  drawGame(ctx, world);
-  document.title = `Deep Space Scavenger — ${sceneName}`;
-} else {
-  requestAnimationFrame(frame);
+function resizeCanvas() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = window.innerWidth || 1280;
+  const h = window.innerHeight || 800;
+  canvas.logicalWidth = w;
+  canvas.logicalHeight = h;
+  canvas.width = Math.round(w * dpr);
+  canvas.height = Math.round(h * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 }
 
-/** Report a runtime error in the title, so a headless run can see it. */
-window.addEventListener('error', (event) => {
-  document.title = `ERR: ${event.message}`;
+const audio = new SpaceAudio();
+const input = new InputController(canvas);
+
+let world = createWorld(20261206);
+const renderer = new SpaceRenderer(world);
+
+function drawFrame() {
+  const w = canvas.logicalWidth;
+  const h = canvas.logicalHeight;
+  renderer.renderWorld(ctx, world, w, h);
+  const regions = renderHud(ctx, world, w, h, audio.muted);
+  input.setUiRegions(regions);
+}
+
+resizeCanvas();
+window.addEventListener('resize', () => {
+  resizeCanvas();
+  drawFrame();
 });
 
-function frame(now) {
-  requestAnimationFrame(frame);
-  const dt = Math.min(0.05, lastTickAt === 0 ? 0.016 : (now - lastTickAt) / 1000);
-  lastTickAt = now;
-  pollInput(input);
-  handleOneShotKeys();
-  handleClickNavigation();
-  if (!paused && !frozen && world.screen === SCREEN_PLAY) {
-    const events = stepWorld(world, input, dt);
-    handleEvents(events);
-    setThrustSound(audio, world.ship.thrusting);
-  } else {
-    setThrustSound(audio, false);
-  }
-  if (world.screen === SCREEN_PLAY && world.harvest && world.time - harvestTickAt > 0.24) {
-    harvestTickAt = world.time;
-    playHarvestTick(audio);
-  }
-  clearPressed(input);
-  drawGame(ctx, world);
-  updateStatusLine();
-}
-
-/** Enter/R to start or restart, P to pause, M to mute. */
-function handleOneShotKeys() {
-  if (wasPressed(input, 'Enter')) {
-    unlockAudio(audio);
-    if (world.screen === SCREEN_TITLE) startRun(world);
-  }
-  if (wasPressed(input, 'KeyR')) {
-    unlockAudio(audio);
-    resetWorld(world);
-    paused = false;
-  }
-  if (wasPressed(input, 'KeyP') && world.screen === SCREEN_PLAY) {
-    paused = !paused;
-  }
-  if (wasPressed(input, 'KeyM')) {
-    unlockAudio(audio);
-    const muted = toggleMute(audio);
-    document.title = muted ? 'Deep Space Scavenger (muted)' : 'Deep Space Scavenger';
+function handleUiAction(action, region) {
+  audio.ensureContext();
+  if (action === 'toggle-upgrade') {
+    world.upgradeMenuOpen = !world.upgradeMenuOpen;
+  } else if (action === 'toggle-mute') {
+    audio.toggleMute();
+  } else if (action === 'toggle-help') {
+    world.showControls = !world.showControls;
+  } else if (action === 'buy-upgrade' && region.upgradeId) {
+    purchaseUpgrade(world, region.upgradeId, audio);
+  } else if (action === 'restart') {
+    world = createWorld(20261206);
   }
 }
 
-/** A click marks the nearest body as the navigation target. */
-function handleClickNavigation() {
-  if (!input.clicked) return;
-  input.clicked = false;
-  unlockAudio(audio);
-  if (world.screen === SCREEN_TITLE) {
-    startRun(world);
+function processDiscreteInput() {
+  if (input.consumePress('KeyR')) {
+    audio.ensureContext();
+    world = createWorld(20261206);
     return;
   }
-  if (world.screen !== SCREEN_PLAY) return;
-  const cameraX = Math.max(CANVAS_WIDTH / 2, Math.min(WORLD_WIDTH - CANVAS_WIDTH / 2, world.ship.x));
-  const cameraY = Math.max(CANVAS_HEIGHT / 2, Math.min(WORLD_HEIGHT - CANVAS_HEIGHT / 2, world.ship.y));
-  const worldX = input.clickX + cameraX - CANVAS_WIDTH / 2;
-  const worldY = input.clickY + cameraY - CANVAS_HEIGHT / 2;
-  let best = null;
-  let bestDist = Infinity;
-  const bodies = [...world.planets, ...world.sites, HOME_BASE];
-  for (const body of bodies) {
-    const d = Math.hypot(body.x - worldX, body.y - worldY);
-    if (d < bestDist) {
-      bestDist = d;
-      best = body;
+  if (input.consumePress('KeyP')) {
+    world.paused = !world.paused;
+  }
+  if (input.consumePress('KeyM')) {
+    audio.toggleMute();
+  }
+  if (input.consumePress('KeyU')) {
+    audio.ensureContext();
+    world.upgradeMenuOpen = !world.upgradeMenuOpen;
+  }
+  if (input.consumePress('KeyH')) {
+    world.showControls = !world.showControls;
+  }
+  if (input.consumePress('Space')) {
+    audio.ensureContext();
+    triggerRadarScan(world, audio);
+  }
+
+  // Hotkeys 1-4 for quick upgrade purchase when Upgrade Bay is open
+  if (world.upgradeMenuOpen) {
+    if (input.consumePress('Digit1')) purchaseUpgrade(world, 'cargo', audio);
+    if (input.consumePress('Digit2')) purchaseUpgrade(world, 'fuel', audio);
+    if (input.consumePress('Digit3')) purchaseUpgrade(world, 'engine', audio);
+    if (input.consumePress('Digit4')) purchaseUpgrade(world, 'scanner', audio);
+  }
+
+  // Mouse clicks: UI hit-test first, otherwise set navigation course to clicked world body
+  const clicks = input.consumeClicks();
+  for (const pt of clicks) {
+    audio.ensureContext();
+    const uiHit = input.hitTestUi(pt.x, pt.y);
+    if (uiHit) {
+      handleUiAction(uiHit.action, uiHit);
+      continue;
     }
-  }
-  if (best !== null && bestDist < 400) {
-    world.target = best;
+    const wx = pt.x - canvas.logicalWidth * 0.5 + world.camera.x;
+    const wy = pt.y - canvas.logicalHeight * 0.5 + world.camera.y;
+    setNavTargetAtWorldPos(world, wx, wy);
   }
 }
 
-/** Turn world events into sounds. */
-function handleEvents(events) {
-  if (events & EVENT_DISCOVER) playDiscovery(audio);
-  if (events & EVENT_DOCK) playDock(audio);
-  if (events & EVENT_SCAN) playScan(audio);
-  if (events & EVENT_WIN) playWin(audio);
-  if (events & EVENT_OVER) playOver(audio);
-}
+// Mode 1: Deterministic Showcase Scene (?scene=1..4) for Screenshot Capture
+if (sceneParam) {
+  const idx = Math.max(1, Math.min(4, parseInt(sceneParam, 10) || 1));
+  world = buildShowcaseScene(idx);
+  resizeCanvas();
+  drawFrame();
+  requestAnimationFrame(() => {
+    resizeCanvas();
+    drawFrame();
+  });
+  window.__SCENE_READY__ = idx;
+  document.title = `SCENE:${idx}:READY`;
+} else if (selftestMode) {
+  // Mode 2: Automated Headless Playthrough Verification (?selftest=1)
+  const { world: testedWorld, result } = runFullSelftest();
+  world = testedWorld;
+  drawFrame();
+  window.__SELFTEST_RESULT__ = result;
+  document.title = result.passed ? 'SELFTEST:PASS' : 'SELFTEST:FAIL';
+  const badge = document.createElement('pre');
+  badge.id = 'selftest-report';
+  badge.textContent = JSON.stringify(result, null, 2);
+  badge.style.cssText =
+    'position:fixed;right:12px;bottom:12px;z-index:20;margin:0;padding:10px;background:rgba(4,10,22,0.92);color:#34d399;border:1px solid #34d399;font:12px monospace;';
+  document.body.appendChild(badge);
+} else {
+  // Mode 3: Interactive 60Hz Fixed-Step Play Loop
+  let lastTime = performance.now();
+  let accumulator = 0;
+  const fixedDt = 1 / 60;
 
-/** The screen-reader status line: score, fuel, nearest body. */
-function updateStatusLine() {
-  const { body, gap } = nearestBody(world);
-  const nearest = body === null ? '无' : `${body.name} ${Math.round(gap)} 米`;
-  statusLine.textContent = `深空拾荒者：货舱 ${Math.floor(world.cargo)}，已上交 ${Math.floor(world.deposited)}，燃料 ${Math.floor(world.fuel)}%，最近 ${nearest}`;
+  function tick(now) {
+    const frameDt = Math.min(0.05, (now - lastTime) / 1000);
+    lastTime = now;
+
+    processDiscreteInput();
+    const flight = input.getFlightInput();
+    if (flight.thrust !== 0 || flight.mine) {
+      audio.ensureContext();
+    }
+
+    accumulator += frameDt;
+    while (accumulator >= fixedDt) {
+      stepWorld(world, fixedDt, flight, audio);
+      accumulator -= fixedDt;
+    }
+
+    input.clearFrameEdges();
+    drawFrame();
+    requestAnimationFrame(tick);
+  }
+
+  drawFrame();
+  requestAnimationFrame(tick);
 }

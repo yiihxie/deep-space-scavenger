@@ -1,91 +1,106 @@
-// Deep Space Scavenger: keyboard and mouse, nothing else.
-// Reads WASD/arrows for thrust, E to harvest, Space to scan, click to mark a
-// navigation target, and the one-shot keys (Enter, R, P, M).
+// Keyboard & Mouse Input Controller with Screen-Space UI Button Hit-Testing
 
-/** The live input state the loop polls every frame. */
-export function createInput() {
-  return {
-    keys: new Set(),
-    thrustX: 0,
-    thrustY: 0,
-    harvest: false,
-    scan: false,
-    mouseX: 0,
-    mouseY: 0,
-    clicked: false,
-    clickX: 0,
-    clickY: 0,
-    pressed: new Set(),
-  };
-}
+export class InputController {
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.keys = new Set();
+    this.justPressed = new Set();
+    this.mouseX = 0;
+    this.mouseY = 0;
+    this.clickQueue = [];
+    this.uiRegions = []; // Populated each frame by HUD renderer for interactive buttons
 
-const THRUST_KEYS = {
-  KeyW: [0, -1], ArrowUp: [0, -1],
-  KeyS: [0, 1], ArrowDown: [0, 1],
-  KeyA: [-1, 0], ArrowLeft: [-1, 0],
-  KeyD: [1, 0], ArrowRight: [1, 0],
-};
+    this.onKeyDown = (e) => {
+      const code = e.code;
+      if (
+        code === 'Space' ||
+        code === 'ArrowUp' ||
+        code === 'ArrowDown' ||
+        code === 'ArrowLeft' ||
+        code === 'ArrowRight'
+      ) {
+        e.preventDefault();
+      }
+      if (!this.keys.has(code)) {
+        this.justPressed.add(code);
+      }
+      this.keys.add(code);
+    };
 
-/** Poll the held keys into thrustX/thrustY/harvest for this frame. */
-export function pollInput(input) {
-  let x = 0;
-  let y = 0;
-  for (const [code, dir] of Object.entries(THRUST_KEYS)) {
-    if (input.keys.has(code)) {
-      x += dir[0];
-      y += dir[1];
-    }
+    this.onKeyUp = (e) => {
+      this.keys.delete(e.code);
+    };
+
+    this.onBlur = () => {
+      this.keys.clear();
+    };
+
+    this.onPointerMove = (e) => {
+      const rect = this.canvas.getBoundingClientRect();
+      this.mouseX = ((e.clientX - rect.left) / rect.width) * this.canvas.logicalWidth;
+      this.mouseY = ((e.clientY - rect.top) / rect.height) * this.canvas.logicalHeight;
+    };
+
+    this.onPointerDown = (e) => {
+      if (e.button !== 0) return;
+      this.onPointerMove(e);
+      this.clickQueue.push({ x: this.mouseX, y: this.mouseY });
+    };
+
+    window.addEventListener('keydown', this.onKeyDown, { passive: false });
+    window.addEventListener('keyup', this.onKeyUp);
+    window.addEventListener('blur', this.onBlur);
+    canvas.addEventListener('pointermove', this.onPointerMove);
+    canvas.addEventListener('pointerdown', this.onPointerDown);
   }
-  input.thrustX = x;
-  input.thrustY = y;
-  input.harvest = input.keys.has('KeyE');
-  input.scan = input.pressed.has('Space');
-}
 
-/** Clear the one-shot presses after the frame has consumed them. */
-export function clearPressed(input) {
-  input.pressed.clear();
-}
+  isDown(code) {
+    return this.keys.has(code);
+  }
 
-/** Wire the canvas and window listeners; returns a detach function. */
-export function attachInput(input, canvas) {
-  const onKeyDown = (event) => {
-    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(event.code)) event.preventDefault();
-    if (!event.repeat) input.pressed.add(event.code);
-    input.keys.add(event.code);
-  };
-  const onKeyUp = (event) => {
-    input.keys.delete(event.code);
-  };
-  const onBlur = () => {
-    input.keys.clear();
-  };
-  const onMouseMove = (event) => {
-    const rect = canvas.getBoundingClientRect();
-    input.mouseX = ((event.clientX - rect.left) / rect.width) * canvas.width;
-    input.mouseY = ((event.clientY - rect.top) / rect.height) * canvas.height;
-  };
-  const onClick = (event) => {
-    const rect = canvas.getBoundingClientRect();
-    input.clickX = ((event.clientX - rect.left) / rect.width) * canvas.width;
-    input.clickY = ((event.clientY - rect.top) / rect.height) * canvas.height;
-    input.clicked = true;
-  };
-  window.addEventListener('keydown', onKeyDown);
-  window.addEventListener('keyup', onKeyUp);
-  window.addEventListener('blur', onBlur);
-  canvas.addEventListener('mousemove', onMouseMove);
-  canvas.addEventListener('click', onClick);
-  return () => {
-    window.removeEventListener('keydown', onKeyDown);
-    window.removeEventListener('keyup', onKeyUp);
-    window.removeEventListener('blur', onBlur);
-    canvas.removeEventListener('mousemove', onMouseMove);
-    canvas.removeEventListener('click', onClick);
-  };
-}
+  consumePress(code) {
+    if (this.justPressed.has(code)) {
+      this.justPressed.delete(code);
+      return true;
+    }
+    return false;
+  }
 
-/** True while a one-shot key pressed this frame is still unconsumed. */
-export function wasPressed(input, code) {
-  return input.pressed.has(code);
+  consumeClicks() {
+    if (this.clickQueue.length === 0) return [];
+    const copy = this.clickQueue.slice();
+    this.clickQueue.length = 0;
+    return copy;
+  }
+
+  clearFrameEdges() {
+    this.justPressed.clear();
+  }
+
+  setUiRegions(regions) {
+    this.uiRegions = regions;
+  }
+
+  hitTestUi(x, y) {
+    for (let i = this.uiRegions.length - 1; i >= 0; i--) {
+      const r = this.uiRegions[i];
+      if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) {
+        return r;
+      }
+    }
+    return null;
+  }
+
+  getFlightInput() {
+    const up = this.isDown('KeyW') || this.isDown('ArrowUp');
+    const down = this.isDown('KeyS') || this.isDown('ArrowDown');
+    const left = this.isDown('KeyA') || this.isDown('ArrowLeft');
+    const right = this.isDown('KeyD') || this.isDown('ArrowRight');
+    const mine = this.isDown('KeyE');
+    return {
+      thrust: up ? 1 : down ? -0.45 : 0,
+      turn: (right ? 1 : 0) - (left ? 1 : 0),
+      mine,
+    };
+  }
 }

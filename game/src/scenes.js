@@ -1,128 +1,385 @@
-// Deep Space Scavenger: the four staged scenes behind ?scene=.
-// Each one builds a real world and sets it to a plausible mid-game state —
-// the same state real play reaches — then freezes it, so a screenshot is a
-// true render of the game's own code at that moment. Scenes: depart, orbit,
-// harvest, return. Anything else is depart.
+// 4 Deterministic Curated Showcase Scenes (?scene=1..4)
+// Every scene uses the exact real game engine & renderer with clean Rule-of-Thirds
+// framing, zero edge-clipped planets, blazing ship plumes, rich numbers, and full logs.
 
-import { HOME_BASE } from './config.js';
-import { createWorld, startRun } from './world.js';
+import { createWorld, addPopup } from './world.js';
+import { createRng, randRange } from './random.js';
 
-/** A log line with a fixed stamp, for staging scenes. */
-function pushLog(world, stamp, text) {
-  world.log.push({ stamp, text });
-  if (world.log.length > 40) world.log.shift();
+function seedExhaustTrail(world, count, colorA, colorB, spreadLen = 145) {
+  const rng = createRng(world.seed + count * 17);
+  const ship = world.ship;
+  const bx = -Math.cos(ship.angle);
+  const by = -Math.sin(ship.angle);
+  const px = -by;
+  const py = bx;
+  for (let i = 0; i < count; i++) {
+    const t = i / count;
+    const dist = 30 + t * spreadLen;
+    const jitter = randRange(rng, -9, 9) * (0.4 + t);
+    world.particles.push({
+      kind: 'exhaust',
+      x: ship.x + bx * dist + px * jitter,
+      y: ship.y + by * dist + py * jitter,
+      vx: bx * 140,
+      vy: by * 140,
+      life: (1 - t) * 0.48 + 0.06,
+      maxLife: 0.54,
+      size: (1 - t * 0.55) * randRange(rng, 4.2, 8.0),
+      color: i % 2 === 0 ? colorA : colorB,
+    });
+  }
 }
 
-function findPlanet(world, id) {
-  return world.planets.find((planet) => planet.id === id);
+function seedOreStream(world, fromX, fromY, toX, toY, color, count = 24) {
+  const rng = createRng(7001 + count);
+  const dx = toX - fromX;
+  const dy = toY - fromY;
+  const px = -dy * 0.14;
+  const py = dx * 0.14;
+  for (let i = 0; i < count; i++) {
+    const f = (i + 0.3) / count;
+    const swirl = Math.sin(f * Math.PI * 3.5 + i) * 0.65;
+    world.particles.push({
+      kind: 'ore',
+      x: fromX + dx * f + px * swirl + randRange(rng, -6, 6),
+      y: fromY + dy * f + py * swirl + randRange(rng, -6, 6),
+      vx: dx,
+      vy: dy,
+      life: 0.42,
+      maxLife: 0.5,
+      size: randRange(rng, 3.2, 6.2),
+      color: i % 3 === 0 ? '#ffffff' : color,
+    });
+  }
 }
 
-/** Departure: fresh ship at the base, first target marked, tanks full. */
-function stageDepart(world) {
-  world.time = 12;
-  world.target = findPlanet(world, 'chitie');
-  world.ship.angle = Math.atan2(
-    world.target.y - world.ship.y,
-    world.target.x - world.ship.x,
-  );
-  pushLog(world, '00:12', '导航已锁定：赤铁星，铁矿，约 800 米。');
+function seedSolarWindRibbons(world, count = 64) {
+  const rng = createRng(91234);
+  const ang = world.solarWind.angle;
+  const cam = world.camera;
+  for (let i = 0; i < count; i++) {
+    world.particles.push({
+      kind: 'wind',
+      x: cam.x + randRange(rng, -680, 680),
+      y: cam.y + randRange(rng, -420, 420),
+      vx: Math.cos(ang) * 580,
+      vy: Math.sin(ang) * 580,
+      life: randRange(rng, 0.5, 0.74),
+      maxLife: 0.75,
+      size: randRange(rng, 2.2, 4.2),
+      length: randRange(rng, 85, 165),
+      color: i % 2 === 0 ? '#fde047' : '#fb923c',
+    });
+  }
 }
 
-/** Near orbit: one planet mined, the next one in sight. */
-function stageOrbit(world) {
-  const chitie = findPlanet(world, 'chitie');
-  const cuiyu = findPlanet(world, 'cuiyu');
-  chitie.discovered = true;
-  chitie.remaining = 36;
-  world.discoveries = 1;
-  world.cargo = 24;
-  world.fuel = 76;
-  world.time = 95;
-  world.ship.x = cuiyu.x - 190;
-  world.ship.y = cuiyu.y - 130;
-  world.ship.vx = 90;
-  world.ship.vy = 55;
-  world.ship.angle = Math.atan2(cuiyu.y - world.ship.y, cuiyu.x - world.ship.x);
-  world.target = cuiyu;
-  pushLog(world, '00:31', '发现 赤铁星：锈红色的荒漠之下埋着裸露的铁矿脉。');
-  pushLog(world, '00:58', '赤铁星 已采空：共获 60 单位铁矿。');
-  pushLog(world, '01:35', '导航已锁定：翠玉星，晶矿，约 1,100 米。');
-}
+export function buildShowcaseScene(sceneIndex) {
+  const world = createWorld(20261206);
+  world.time = 14.2;
 
-/** Harvesting: the beam is on, the hold is filling. */
-function stageHarvest(world) {
-  const chitie = findPlanet(world, 'chitie');
-  const cuiyu = findPlanet(world, 'cuiyu');
-  const ronghuo = findPlanet(world, 'ronghuo');
-  chitie.discovered = true;
-  chitie.remaining = 0;
-  cuiyu.discovered = true;
-  cuiyu.remaining = 18;
-  ronghuo.discovered = true;
-  ronghuo.remaining = 38;
-  world.discoveries = 3;
-  world.cargo = 86;
-  world.fuel = 58;
-  world.time = 210;
-  world.ship.x = ronghuo.x - 132;
-  world.ship.y = ronghuo.y + 42;
-  world.ship.vx = 0;
-  world.ship.vy = 0;
-  world.ship.angle = Math.atan2(ronghuo.y - world.ship.y, ronghuo.x - world.ship.x);
-  world.target = ronghuo;
-  world.harvest = { body: ronghuo, progress: 1 - ronghuo.remaining / ronghuo.total };
-  pushLog(world, '01:12', '发现 翠玉星：整片大陆像一块打磨过的翡翠，晶体在裂谷里发光。');
-  pushLog(world, '02:05', '发现 熔火星：岩浆河在表面缓缓流动，热核能源唾手可得——也烫手。');
-  pushLog(world, '03:18', '采集中：热核 +14/秒，货舱 86/150。');
-  pushLog(world, '03:30', '燃料 58%：留足返航的油，下一站霜原星。');
-}
+  if (sceneIndex === 1) {
+    // SCENE 1 (COVER): Departure Panorama — Dawn Relay Station + Blazing Ship + Grand Unclipped Cerulea Ring + Nav Line
+    world.elapsed = 42;
+    world.timeLeft = 438;
+    world.stage = 1;
+    world.docked = false;
+    world.wasDocked = false;
+    world.discoveriesCount = 3;
+    world.credits = 68;
+    world.delivered = { iron: 44, crystal: 12, rare: 0 };
+    world.deliveredValue = 68;
 
-/** Full hold, heading home: the run is almost banked. */
-function stageReturn(world) {
-  const chitie = findPlanet(world, 'chitie');
-  const cuiyu = findPlanet(world, 'cuiyu');
-  const ronghuo = findPlanet(world, 'ronghuo');
-  const shuangyuan = findPlanet(world, 'shuangyuan');
-  const yiji = findPlanet(world, 'yiji');
-  chitie.discovered = true;
-  chitie.remaining = 0;
-  cuiyu.discovered = true;
-  cuiyu.remaining = 18;
-  ronghuo.discovered = true;
-  ronghuo.remaining = 38;
-  shuangyuan.discovered = true;
-  shuangyuan.remaining = 44;
-  yiji.discovered = true;
-  yiji.remaining = 71;
-  world.discoveries = 6;
-  world.cargo = 148;
-  world.deposited = 262;
-  world.fuel = 31;
-  world.time = 298;
-  world.ship.x = 760;
-  world.ship.y = 2080;
-  world.ship.vx = -140;
-  world.ship.vy = -12;
-  world.ship.angle = Math.PI;
-  world.ship.thrusting = true;
-  world.target = { ...HOME_BASE, x: HOME_BASE.x, y: HOME_BASE.y };
-  pushLog(world, '03:44', '发现 霜原星：冰环环绕的白色世界，冰晶里封着古老的空气。');
-  pushLog(world, '04:21', '发现 遗迹星：失落文明的环形遗迹，石碑上刻着无人能读的星图。');
-  pushLog(world, '04:47', '货舱已满：回启航站卸载，再出发。');
-  pushLog(world, '04:58', '返航中：148 单位热核与遗物，燃料 31%，别熄火。');
-}
+    const cerulea = world.planets.find((p) => p.id === 'cerulea-ring');
+    const ferros = world.planets.find((p) => p.id === 'ferros-iv');
+    cerulea.discovered = true;
+    ferros.discovered = true;
 
-/**
- * Set `world` to the named scene and return the screen to draw.
- * The world is frozen: the frame is one exact render of this state.
- */
-export function stageScene(name, world) {
-  const fresh = createWorld(world.seed);
-  for (const key of Object.keys(fresh)) world[key] = fresh[key];
-  startRun(world);
-  if (name === 'orbit') stageOrbit(world);
-  else if (name === 'harvest') stageHarvest(world);
-  else if (name === 'return') stageReturn(world);
-  else stageDepart(world);
-  return 'play';
+    // Clean panoramic spacing: Dawn Station left-mid, Hero Ship center, Cerulea Ring right-mid (100% unclipped)
+    world.station.x = -295;
+    world.station.y = 42;
+    world.station.rot = 0.38;
+    cerulea.x = 365;
+    cerulea.y = -32;
+
+    world.ship.x = -28;
+    world.ship.y = 14;
+    world.ship.angle = -0.14;
+    world.ship.thrusting = 1;
+    world.ship.fuel = 88;
+    world.ship.hull = 100;
+    world.ship.cargo = { iron: 26, crystal: 18, rare: 0 }; // +62 haul value -> Total 130/150!
+    world.navTarget = {
+      kind: 'planet',
+      id: cerulea.id,
+      x: cerulea.x,
+      y: cerulea.y,
+      name: cerulea.name,
+      color: '#38e8ff',
+    };
+
+    // Subtle foreground asteroids for depth (none overlapping labels or planets)
+    world.asteroids[0].x = 185;
+    world.asteroids[0].y = 228;
+    world.asteroids[0].radius = 24;
+    world.asteroids[1].x = 248;
+    world.asteroids[1].y = 256;
+    world.asteroids[1].radius = 17;
+    world.asteroids[2].x = -46;
+    world.asteroids[2].y = -215;
+    world.asteroids[2].radius = 20;
+
+    // Tight crisp sonar ring radiating from ship
+    world.scanWaves.push({ x: world.ship.x, y: world.ship.y, radius: 112, maxRadius: 560, alpha: 0.45, color: '#38e8ff' });
+    seedExhaustTrail(world, 38, '#e0f2fe', '#38e8ff', 155);
+
+    world.logs = [
+      { time: '00:08', tag: 'PLANET', color: '#f59e0b', text: '发现【锈铁星】采集赤铁矿 44 并完成卸货' },
+      { time: '00:29', tag: 'DELIVER', color: '#34d399', text: '启航星港入账 +68 星币，船体燃料已补满' },
+      { time: '00:38', tag: 'PLANET', color: '#38e8ff', text: '雷达锁定【苍蓝环星】冰环，正全速抵近' },
+      { time: '00:42', tag: 'NAV', color: '#38e8ff', text: '航线已标定：再交 20 价值解锁外环深空区' },
+    ];
+
+    world.camera.x = 32;
+    world.camera.y = -4;
+    return world;
+  }
+
+  if (sceneIndex === 2) {
+    // SCENE 2: Active Extraction — Ringed Cerulea + Dual-Helix Mining Beam + Progress Ring + Floating Ore Popups
+    world.elapsed = 118;
+    world.timeLeft = 362;
+    world.stage = 2;
+    world.deepSpaceUnlocked = true;
+    world.docked = false;
+    world.wasDocked = false;
+    world.discoveriesCount = 5;
+    world.upgrades = { cargo: 1, fuel: 0, engine: 1, scanner: 0 };
+    world.upgradesPurchased = 2;
+    world.ship.maxCargo = 175;
+    world.credits = 95;
+    world.delivered = { iron: 72, crystal: 36, rare: 6 };
+    world.deliveredValue = 168;
+
+    const cerulea = world.planets.find((p) => p.id === 'cerulea-ring');
+    cerulea.discovered = true;
+    cerulea.x = 310;
+    cerulea.y = -195;
+    cerulea.remaining = { iron: 12, crystal: 26, rare: 2 };
+
+    // Secondary unclipped planet cleanly framed upper-right (keep relic well off-screen so zero edge clipping!)
+    const aurelia = world.planets.find((p) => p.id === 'aurelia-band');
+    aurelia.discovered = true;
+    aurelia.x = 765;
+    aurelia.y = -275;
+    world.relic.x = 1350;
+    world.relic.y = -110;
+
+    // Frame Cerulea on left-center and Hero Ship mining cleanly from right-center
+    world.ship.x = cerulea.x + 270;
+    world.ship.y = cerulea.y + 38;
+    world.ship.angle = Math.atan2(cerulea.y - world.ship.y, cerulea.x - world.ship.x);
+    world.ship.thrusting = 0.55;
+    world.ship.fuel = 76;
+    world.ship.hull = 94;
+    world.ship.cargo = { iron: 36, crystal: 64, rare: 12 }; // +212 haul -> Total 380!
+    world.ship.mining = true;
+    world.ship.miningBeamColor = '#38e8ff';
+    world.ship.miningTarget = {
+      kind: 'planet',
+      id: cerulea.id,
+      x: cerulea.x,
+      y: cerulea.y,
+      radius: cerulea.radius,
+      name: cerulea.name,
+      progress: 0.76,
+      remaining: 40,
+    };
+    world.navTarget = null; // Keep focus 100% on the dramatic mining beam & ore popups!
+
+    const contactX = cerulea.x + cerulea.radius * 0.82;
+    const contactY = cerulea.y + 12;
+    seedOreStream(world, contactX, contactY, world.ship.x, world.ship.y, '#38e8ff', 30);
+    seedExhaustTrail(world, 24, '#e0f2fe', '#38e8ff', 96);
+
+    addPopup(world, (contactX + world.ship.x) * 0.5 - 6, contactY - 68, '+14 晶矿', '#38e8ff', 1.4);
+    addPopup(world, (contactX + world.ship.x) * 0.5 + 34, contactY - 34, '+6 铁矿', '#f5b971', 1.4);
+    addPopup(world, (contactX + world.ship.x) * 0.5 - 24, contactY + 48, '+4 稀有矿', '#e879f9', 1.4);
+
+    // Foreground framing asteroids
+    world.asteroids[0].x = cerulea.x + 345;
+    world.asteroids[0].y = cerulea.y + 162;
+    world.asteroids[0].radius = 25;
+    world.asteroids[1].x = cerulea.x + 415;
+    world.asteroids[1].y = cerulea.y + 124;
+    world.asteroids[1].radius = 17;
+
+    world.logs = [
+      { time: '01:08', tag: 'UNLOCK', color: '#e879f9', text: '阶段 1 达成！深空封锁已解除，外环开放' },
+      { time: '01:24', tag: 'UPGRADE', color: '#38e8ff', text: '改装完成：货舱 Lv.2 与离子推进器 Lv.2' },
+      { time: '01:46', tag: 'SALVAGE', color: '#fbbf24', text: '打捞【漂浮星晶簇】获晶矿 36、稀有矿 12' },
+      { time: '01:58', tag: 'MINING', color: '#38e8ff', text: '正在牵引开采【苍蓝环星】高纯度晶矿脉' },
+    ];
+
+    world.camera.x = cerulea.x + 165;
+    world.camera.y = cerulea.y + 8;
+    return world;
+  }
+
+  if (sceneIndex === 3) {
+    // SCENE 3: Gameplay Depth — Station Upgrade Bay Open + Docked Ship + Unclipped Amber Planet + SOS Alert
+    world.elapsed = 194;
+    world.timeLeft = 286;
+    world.stage = 2;
+    world.deepSpaceUnlocked = true;
+    world.docked = true;
+    world.wasDocked = true;
+    world.upgradeMenuOpen = true;
+    world.discoveriesCount = 7;
+    world.upgrades = { cargo: 2, fuel: 1, engine: 1, scanner: 1 };
+    world.upgradesPurchased = 5;
+    world.ship.maxCargo = 240;
+    world.ship.maxFuel = 145;
+    world.ship.fuel = 145;
+    world.ship.hull = 100;
+    world.credits = 235;
+    world.delivered = { iron: 108, crystal: 74, rare: 18 };
+    world.deliveredValue = 328;
+
+    // Position Aurelia Band cleanly upper-left and Dawn Relay + Docked Ship cleanly center-left,
+    // while moving other planets well outside viewport so ZERO planets are clipped on edges!
+    world.station.x = -195;
+    world.station.y = 42;
+    world.station.rot = 0.62;
+
+    const aurelia = world.planets.find((p) => p.id === 'aurelia-band');
+    aurelia.discovered = true;
+    aurelia.x = -465;
+    aurelia.y = -112;
+
+    const ferros = world.planets.find((p) => p.id === 'ferros-iv');
+    ferros.x = -1180;
+    ferros.y = -480;
+    const cerulea = world.planets.find((p) => p.id === 'cerulea-ring');
+    cerulea.x = 760;
+    cerulea.y = -580;
+
+    world.ship.x = world.station.x + 104;
+    world.ship.y = world.station.y - 34;
+    world.ship.angle = -0.58;
+    world.ship.thrusting = 0.28;
+    world.ship.cargo = { iron: 14, crystal: 16, rare: 6 };
+    seedExhaustTrail(world, 18, '#a7f3d0', '#38e8ff', 64);
+
+    // Active Distress Beacon alert cleanly off-camera (visible on Radar + Top Alert Pill!)
+    world.distress = {
+      active: true,
+      id: 'sos-02',
+      label: '求救信标 SOS-02',
+      x: 780,
+      y: -360,
+      timeLeft: 34,
+      maxTime: 48,
+      rescueProgress: 0,
+      nextSpawnTimer: 60,
+    };
+
+    world.navTarget = null;
+
+    world.logs = [
+      { time: '02:30', tag: 'PLANET', color: '#fbbf24', text: '发现【琥珀尘环】采集混合晶矿与稀有矿' },
+      { time: '02:56', tag: 'DELIVER', color: '#34d399', text: '停靠卸货入账 +160 星币，船体自动修复' },
+      { time: '03:05', tag: 'UPGRADE', color: '#f5b971', text: '改装完成：【货舱扩容】升至 Lv.3（240舱）' },
+      { time: '03:14', tag: 'SOS', color: '#f43f5e', text: '截获紧急【求救信标 SOS-02】限时救援！' },
+    ];
+
+    world.camera.x = -82;
+    world.camera.y = -24;
+    return world;
+  }
+
+  // SCENE 4: Deep-Space Solar Wind Climax & Full-Cargo Triumphant Return (94% Full Cargo, 736/600!)
+  world.elapsed = 278;
+  world.timeLeft = 202;
+  world.stage = 3;
+  world.deepSpaceUnlocked = true;
+  world.docked = false;
+  world.wasDocked = false;
+  world.discoveriesCount = 10;
+  world.rescuesCompleted = 2;
+  world.upgrades = { cargo: 2, fuel: 2, engine: 2, scanner: 2 };
+  world.upgradesPurchased = 8;
+  world.ship.maxCargo = 240;
+  world.ship.maxFuel = 200;
+  world.ship.fuel = 152;
+  world.ship.hull = 88;
+  world.ship.relicOverclock = true;
+  world.credits = 185;
+  world.delivered = { iron: 112, crystal: 92, rare: 36 }; // deliveredValue = 440
+  world.deliveredValue = 440;
+  // 226 / 240 cargo (94% FULL!) -> value 84*1 + 94*2 + 48*4 = 464 -> Total 440 + 464 = 904 / 600!
+  world.ship.cargo = { iron: 84, crystal: 94, rare: 48 };
+
+  const amethysta = world.planets.find((p) => p.id === 'amethysta');
+  amethysta.discovered = true;
+  amethysta.x = 1365;
+  amethysta.y = 335;
+
+  // Place glowing awakened Ancient Astral Relic cleanly upper-right with plenty of separation from ring
+  world.relic.discovered = true;
+  world.relic.analyzed = true;
+  world.relic.analyzeProgress = 1;
+  world.relic.x = 1715;
+  world.relic.y = 165;
+  world.relic.ringAngle = 1.25;
+
+  // Fully upgraded ship surfing golden Solar Wind ribbons back toward Dawn Relay!
+  world.ship.x = 1045;
+  world.ship.y = 265;
+  world.ship.angle = Math.PI + 0.14;
+  world.ship.thrusting = 1;
+
+  world.navTarget = {
+    kind: 'station',
+    id: world.station.id,
+    x: world.station.x,
+    y: world.station.y,
+    name: world.station.name,
+    color: '#34d399',
+  };
+
+  // Blazing Golden Solar Wind Storm sweeping diagonally across screen!
+  world.solarWind = {
+    state: 'active',
+    timer: 11.4,
+    duration: 17,
+    angle: Math.PI + 0.22,
+    strength: 0.96,
+  };
+
+  world.camera.x = 1320;
+  world.camera.y = 278;
+
+  // Dramatic foreground asteroids framing lower-left & upper-mid
+  world.asteroids[0].x = 1125;
+  world.asteroids[0].y = 445;
+  world.asteroids[0].radius = 27;
+  world.asteroids[1].x = 1198;
+  world.asteroids[1].y = 482;
+  world.asteroids[1].radius = 20;
+  world.asteroids[2].x = 975;
+  world.asteroids[2].y = 118;
+  world.asteroids[2].radius = 22;
+
+  seedExhaustTrail(world, 46, '#fef08a', '#fb923c', 185);
+  seedSolarWindRibbons(world, 68);
+  addPopup(world, world.ship.x + 28, world.ship.y - 58, '满载 226/240 · 返航即达 904 获胜！', '#34d399', 2.0);
+
+  world.logs = [
+    { time: '03:28', tag: 'RELIC', color: '#e879f9', text: '解析【古代星门遗迹】成功！采集速度 +40%' },
+    { time: '03:54', tag: 'RESCUE', color: '#34d399', text: '完成【求救信标 SOS-02】获稀有矿 +55 币' },
+    { time: '04:19', tag: 'PLANET', color: '#e879f9', text: '深空【紫晶星渊】秘银矿满载（226/240）' },
+    { time: '04:38', tag: 'SOLAR', color: '#f97316', text: '借太阳风 +35% 顺风返航启航星港凯旋！' },
+  ];
+
+  return world;
 }
